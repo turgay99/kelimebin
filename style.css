@@ -320,7 +320,7 @@ mark { background: rgba(79, 106, 240, .18); color: inherit; padding: 0 3px; bord
 /* ---------- Form ---------- */
 .form-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
 label.field { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: .92rem; }
-select, input[type="search"], input[type="number"], input[type="text"] {
+select, input[type="search"], input[type="number"], input[type="text"], input[type="password"] {
   font: inherit;
   padding: 10px 12px;
   border-radius: 10px;
@@ -362,6 +362,29 @@ select, input[type="search"], input[type="number"], input[type="text"] {
 .wrong-list { text-align: left; max-width: 480px; margin: 16px auto; }
 .wrong-list li { padding: 4px 0; }
 
+/* ---------- Hesap ---------- */
+.auth-box { max-width: 440px; }
+.auth-box .seg { display: flex; margin-bottom: 18px; }
+.auth-box .seg button { flex: 1; }
+.auth-form { display: flex; flex-direction: column; gap: 14px; }
+.auth-form input { font-size: 1.05rem; }
+.form-error { color: var(--bad); font-weight: 600; min-height: 1.2em; }
+.form-error:empty { display: none; }
+.small { font-size: .88rem; }
+.guest-banner { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.account-link {
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  color: var(--text);
+  white-space: nowrap;
+  font-weight: 600;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.account-link:hover, .account-link.active { border-color: var(--primary); color: var(--primary); }
+
 /* ---------- Bildirim ---------- */
 .toast {
   position: fixed;
@@ -377,10 +400,16 @@ select, input[type="search"], input[type="number"], input[type="text"] {
 }
 .toast.show { transform: translateX(-50%) translateY(0); }
 
+@media (max-width: 1320px) {
+  .topbar { gap: 10px; }
+  .nav { gap: 0; }
+  .nav a { padding: 7px 8px; font-size: .9rem; }
+}
+
 @media (max-width: 700px) {
   .topbar { flex-wrap: wrap; padding: 10px 12px; }
   .nav { order: 3; flex-basis: 100%; }
-  .theme-toggle { margin-left: auto; }
+  .account-link { margin-left: auto; padding: 6px 10px; }
   .container { padding: 16px 12px 50px; }
   .face .word { font-size: 2.3rem; }
   .face .tr { font-size: 1.4rem; }

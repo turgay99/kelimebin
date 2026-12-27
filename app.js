@@ -58,7 +58,7 @@ function defaultState() {
   return {
     progress: {},
     stats: { correct: 0, wrong: 0, daily: {}, streak: 0, bestStreak: 0, lastActive: null },
-    settings: { dailyNew: 20, autoSpeak: false, theme: 'light', rate: 0.9 },
+    settings: { dailyNew: 20, autoSpeak: false, theme: 'light', rate: 0.9, updatedAt: 0 },
   };
 }
 
@@ -80,7 +80,182 @@ function loadState() {
 }
 
 let state = loadState();
-const save = () => localStorage.setItem(STORE_KEY, JSON.stringify(state));
+const saveLocal = () => localStorage.setItem(STORE_KEY, JSON.stringify(state));
+function save() {
+  saveLocal();
+  if (account.user) scheduleSync();
+}
+function saveSettings() {
+  state.settings.updatedAt = Date.now();
+  save();
+}
+
+// İki ilerleme kaydını birleştirir (functions/_shared.js içindeki mergeStates ile aynı).
+function mergeStates(a, b) {
+  a = a || {};
+  b = b || {};
+  const max = (x, y) => Math.max(x || 0, y || 0);
+
+  const progress = { ...(a.progress || {}) };
+  for (const [id, p] of Object.entries(b.progress || {})) {
+    const q = progress[id];
+    if (!q || (p && (p.last || 0) > (q.last || 0))) progress[id] = p;
+  }
+
+  const sa = a.stats || {};
+  const sb = b.stats || {};
+  const daily = { ...(sa.daily || {}) };
+  for (const [k, d] of Object.entries(sb.daily || {})) {
+    const e = daily[k];
+    daily[k] = e
+      ? { reviews: max(e.reviews, d.reviews), correct: max(e.correct, d.correct), wrong: max(e.wrong, d.wrong), newWords: max(e.newWords, d.newWords) }
+      : d;
+  }
+  const la = sa.lastActive || '';
+  const lb = sb.lastActive || '';
+  const stats = {
+    correct: max(sa.correct, sb.correct),
+    wrong: max(sa.wrong, sb.wrong),
+    bestStreak: max(sa.bestStreak, sb.bestStreak),
+    daily,
+    lastActive: (la > lb ? la : lb) || null,
+    streak: la > lb ? sa.streak || 0 : lb > la ? sb.streak || 0 : max(sa.streak, sb.streak),
+  };
+
+  const ta = (a.settings && a.settings.updatedAt) || 0;
+  const tb = (b.settings && b.settings.updatedAt) || 0;
+  const settings = ta > tb ? a.settings || {} : b.settings || {};
+
+  return { progress, stats, settings };
+}
+
+/* ================= Üyelik ve eşitleme ================= */
+const account = { available: false, checked: false, error: null, user: null, syncing: false, again: false, pending: false, lastSync: null };
+let syncTimer = null;
+let sessionActive = false; // kart/quiz/yazma oturumu sürerken ekranı yeniden çizme
+
+async function api(path, { method = 'GET', body, keepalive = false } = {}) {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { 'content-type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+    credentials: 'same-origin',
+    keepalive,
+  });
+  let data = {};
+  try { data = await res.json(); } catch (e) { /* JSON olmayan cevap */ }
+  if (!res.ok) {
+    const err = new Error(data.error || `İstek başarısız (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+// Sunucudan gelen birleşik veriyi yerel duruma uygular (nesne referansları korunur).
+function applyRemote(remote) {
+  const m = mergeState(mergeStates(state, remote));
+  state.progress = m.progress;
+  state.stats = m.stats;
+  Object.assign(state.settings, m.settings);
+  saveLocal();
+  applyTheme();
+}
+
+function scheduleSync(delay = 2000) {
+  account.pending = true;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncNow, delay);
+}
+
+async function syncNow() {
+  if (!account.user) return;
+  clearTimeout(syncTimer);
+  if (account.syncing) { account.again = true; return; }
+  account.syncing = true;
+  account.pending = false;
+  updateSyncStatus();
+  try {
+    const r = await api('/api/state', { method: 'PUT', body: { state } });
+    applyRemote(r.state);
+    account.lastSync = Date.now();
+  } catch (e) {
+    if (e.status === 401) {
+      account.user = null;
+      updateAccountUI();
+      toast('Oturum süresi doldu, lütfen tekrar giriş yap.');
+    } else {
+      account.pending = true;
+      syncTimer = setTimeout(syncNow, 30000); // bağlantı sorunu: sonra tekrar dene
+    }
+  } finally {
+    account.syncing = false;
+    if (account.again) { account.again = false; scheduleSync(300); }
+    updateSyncStatus();
+  }
+}
+
+function flushOnLeave() {
+  if (!account.user || !account.pending) return;
+  const body = JSON.stringify({ state });
+  if (body.length < 60000) {
+    fetch('/api/state', { method: 'PUT', headers: { 'content-type': 'application/json' }, body, keepalive: true, credentials: 'same-origin' }).catch(() => {});
+    account.pending = false;
+  } else {
+    syncNow();
+  }
+}
+
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'hidden') return flushOnLeave();
+  if (account.user) {
+    await syncNow(); // başka cihazdaki değişiklikleri al
+    if (!sessionActive) route();
+  }
+});
+window.addEventListener('pagehide', flushOnLeave);
+
+async function initAccount() {
+  try {
+    const r = await api('/api/me');
+    account.available = true;
+    account.user = r.user;
+  } catch (e) {
+    account.available = false;
+    account.error = location.protocol === 'file:'
+      ? 'Site bilgisayardan dosya olarak açıldığında üyelik çalışmaz. Yayındaki siteyi kullanın.'
+      : e.message;
+  }
+  account.checked = true;
+  updateAccountUI();
+  if (account.user) {
+    await syncNow();
+    if (!sessionActive) route();
+  } else if (location.hash === '#hesap' && !sessionActive) {
+    route();
+  }
+}
+
+function updateAccountUI() {
+  const a = $('#accountLink');
+  if (a) a.textContent = account.user ? `👤 ${account.user.username}` : '👤 Giriş yap';
+}
+
+function updateSyncStatus() {
+  const el = $('#syncStatus');
+  if (!el) return;
+  el.textContent = account.syncing ? 'Eşitleniyor…'
+    : account.pending ? 'Kaydedilmeyi bekleyen değişiklikler var'
+    : account.lastSync ? `Son eşitleme: ${new Date(account.lastSync).toLocaleTimeString('tr-TR')}`
+    : '';
+}
+
+function resetLocalState({ keepTheme = true } = {}) {
+  const theme = state.settings.theme;
+  state = defaultState();
+  if (keepTheme) state.settings.theme = theme;
+  saveLocal();
+}
 
 const prog = (w) => state.progress[w.id];
 const statusOf = (w) => SRS.status(prog(w));
@@ -196,7 +371,7 @@ function applyTheme() {
 }
 $('#themeToggle').addEventListener('click', () => {
   state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
-  save();
+  saveSettings();
   applyTheme();
 });
 
@@ -242,14 +417,17 @@ const routes = {
   liste: renderList,
   istatistik: renderStats,
   ayarlar: renderSettings,
+  hesap: renderAccount,
 };
 
 function route() {
   const r = location.hash.slice(1) || 'panel';
   const name = routes[r] ? r : 'panel';
   keyHandler = null;
+  sessionActive = false;
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === name));
+  $('#accountLink').classList.toggle('active', name === 'hesap');
   view.innerHTML = '';
   routes[name](view);
   window.scrollTo(0, 0);
@@ -278,6 +456,13 @@ function renderPanel(c) {
         ? `<a class="btn primary big" href="#tekrar">Günlük çalışmaya başla (${total} kart) →</a>`
         : '<div><b>🎉 Bugünkü çalışmanı tamamladın!</b> Dilersen quiz veya yazma testiyle pratik yapabilirsin.</div>'}
     </section>
+
+    ${account.available && !account.user ? `
+    <div class="panel guest-banner mt">
+      <div><b>💾 İlerlemen şu an sadece bu tarayıcıda saklanıyor.</b><br>
+      <span class="muted">Ücretsiz üye ol; gelişimini tüm cihazlarından takip et, ilerlemen kaybolmasın.</span></div>
+      <a class="btn primary" href="#hesap">Üye ol / Giriş yap</a>
+    </div>` : ''}
 
     <h2>Genel ilerleme</h2>
     <div class="panel">
@@ -310,6 +495,7 @@ function renderPanel(c) {
 
 /* ================= Kart oturumu (Kartlar + Tekrar) ================= */
 function cardSession(c, deck, { title, onBack }) {
+  sessionActive = true;
   const queue = deck.slice();
   let answered = 0;
   let correct = 0;
@@ -586,6 +772,7 @@ function renderQuiz(c) {
 }
 
 function runQuiz(c, qs, dir) {
+  sessionActive = true;
   let i = 0;
   let score = 0;
   const wrong = [];
@@ -679,6 +866,7 @@ function renderWrite(c) {
 }
 
 function runWrite(c, qs) {
+  sessionActive = true;
   let i = 0;
   let score = 0;
   const wrong = [];
@@ -930,17 +1118,17 @@ function renderSettings(c) {
   $('#dailyNew', c).addEventListener('change', (e) => {
     st.dailyNew = Math.min(200, Math.max(1, parseInt(e.target.value, 10) || 20));
     e.target.value = st.dailyNew;
-    save();
+    saveSettings();
     toast('Kaydedildi');
   });
-  $('#autoSpeak', c).addEventListener('change', (e) => { st.autoSpeak = e.target.checked; save(); });
+  $('#autoSpeak', c).addEventListener('change', (e) => { st.autoSpeak = e.target.checked; saveSettings(); });
   $('#rate', c).addEventListener('input', (e) => {
     st.rate = +e.target.value;
     $('#rateVal', c).textContent = st.rate;
-    save();
+    saveSettings();
   });
   $('#testVoice', c).addEventListener('click', () => speak('Hello! Welcome to your English lessons.'));
-  $('#dark', c).addEventListener('change', (e) => { st.theme = e.target.checked ? 'dark' : 'light'; save(); applyTheme(); });
+  $('#dark', c).addEventListener('change', (e) => { st.theme = e.target.checked ? 'dark' : 'light'; saveSettings(); applyTheme(); });
 
   $('#export', c).addEventListener('click', () => {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
@@ -969,8 +1157,19 @@ function renderSettings(c) {
     };
     r.readAsText(f);
   });
-  $('#reset', c).addEventListener('click', () => {
-    if (!confirm('Tüm ilerlemen silinecek. Emin misin?')) return;
+  $('#reset', c).addEventListener('click', async () => {
+    const msg = account.user
+      ? 'Hesabındaki tüm ilerleme (tüm cihazlarda) silinecek. Emin misin?'
+      : 'Tüm ilerlemen silinecek. Emin misin?';
+    if (!confirm(msg)) return;
+    if (account.user) {
+      try {
+        clearTimeout(syncTimer);
+        await api('/api/state', { method: 'DELETE' });
+      } catch (e) {
+        return toast(`Sıfırlanamadı: ${e.message}`);
+      }
+    }
     const settings = state.settings;
     state = defaultState();
     state.settings = settings;
@@ -979,6 +1178,183 @@ function renderSettings(c) {
   });
 }
 
+/* ================= Hesap ================= */
+let authTab = 'login';
+
+function renderAccount(c) {
+  if (!account.checked) {
+    c.innerHTML = '<div class="panel center muted">Yükleniyor…</div>';
+    return;
+  }
+  if (!account.available) {
+    c.innerHTML = `
+      <h1>👤 Hesap</h1>
+      <div class="panel">
+        <b>Üyelik sistemi şu anda kullanılamıyor.</b>
+        <p class="muted">${esc(account.error || '')}</p>
+        <p class="muted" style="margin-bottom:0">Siteyi üye olmadan kullanmaya devam edebilirsin; ilerlemen bu tarayıcıda saklanır.</p>
+      </div>`;
+    return;
+  }
+  if (account.user) return renderProfile(c);
+
+  const isReg = authTab === 'register';
+  const hasLocal = Object.keys(state.progress).length > 0;
+  c.innerHTML = `
+    <h1>👤 ${isReg ? 'Üye ol' : 'Giriş yap'}</h1>
+    <div class="panel auth-box">
+      ${segControl('authTab', [['login', 'Giriş yap'], ['register', 'Üye ol']], authTab)}
+      <form id="authForm" class="auth-form" autocomplete="on">
+        <label class="field">Kullanıcı adı
+          <input type="text" id="username" name="username" autocomplete="username" required minlength="3" maxlength="20" autocapitalize="off" spellcheck="false">
+        </label>
+        <label class="field">Şifre
+          <input type="password" id="password" name="password" autocomplete="${isReg ? 'new-password' : 'current-password'}" required minlength="${isReg ? 6 : 1}">
+        </label>
+        ${isReg ? `<label class="field">Şifre (tekrar)
+          <input type="password" id="password2" autocomplete="new-password" required minlength="6">
+        </label>` : ''}
+        <div class="form-error" id="authError"></div>
+        <button class="btn primary big" type="submit" id="authBtn">${isReg ? 'Üye ol' : 'Giriş yap'}</button>
+      </form>
+      ${isReg ? '<p class="muted small">Kullanıcı adı 3-20 karakter olmalı (harf, rakam, . - _). Şifre en az 6 karakter.</p>' : ''}
+      ${hasLocal ? `<p class="muted small">ℹ️ Bu tarayıcıdaki mevcut ilerlemen (${Object.keys(state.progress).length} kelime) ${isReg ? 'yeni hesabına' : 'hesabına'} aktarılacak.</p>` : ''}
+    </div>`;
+
+  bindSeg(c, 'authTab', (v) => { authTab = v; renderAccount(c); });
+  $('#username', c).focus();
+  $('#authForm', c).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const username = $('#username', c).value.trim();
+    const password = $('#password', c).value;
+    const errEl = $('#authError', c);
+    errEl.textContent = '';
+    if (isReg && password !== $('#password2', c).value) {
+      errEl.textContent = 'Şifreler birbiriyle aynı değil.';
+      return;
+    }
+    const btn = $('#authBtn', c);
+    btn.disabled = true;
+    btn.textContent = 'Lütfen bekle…';
+    try {
+      const r = await api(`/api/${isReg ? 'register' : 'login'}`, { method: 'POST', body: { username, password } });
+      account.user = r.user;
+      updateAccountUI();
+      await syncNow();
+      toast(isReg ? `Hoş geldin, ${r.user.username}! 🎉` : `Tekrar hoş geldin, ${r.user.username}!`);
+      location.hash = '#panel';
+      route();
+    } catch (err) {
+      errEl.textContent = err.message;
+      btn.disabled = false;
+      btn.textContent = isReg ? 'Üye ol' : 'Giriş yap';
+    }
+  });
+}
+
+function renderProfile(c) {
+  const u = account.user;
+  const cnt = counts();
+  const s = state.stats;
+  const totalAns = s.correct + s.wrong;
+  c.innerHTML = `
+    <h1>👤 ${esc(u.username)}</h1>
+    <p class="muted">Üyelik tarihi: ${new Date(u.createdAt).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+
+    <div class="grid cols-4">
+      <div class="stat"><div class="num" style="color:var(--learned)">${cnt.learned}</div><div class="label">Öğrenilen kelime</div></div>
+      <div class="stat"><div class="num" style="color:var(--learning)">${cnt.learning}</div><div class="label">Öğreniliyor</div></div>
+      <div class="stat"><div class="num">%${pct(s.correct, totalAns)}</div><div class="label">Başarı oranı</div></div>
+      <div class="stat"><div class="num">${currentStreak()} 🔥</div><div class="label">Günlük seri</div></div>
+    </div>
+    <div class="panel mt">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <b>${cnt.learned + cnt.learning} / ${WORDS.length} kelime çalışıldı</b>
+        <a href="#istatistik">Tüm istatistikler →</a>
+      </div>
+      ${statusBar(cnt, WORDS.length)}
+    </div>
+
+    <h2>Eşitleme</h2>
+    <div class="panel">
+      <div class="setting">
+        <div><b>İlerlemen hesabına kaydediliyor</b><div class="d" id="syncStatus"></div></div>
+        <button class="btn" id="syncBtn">🔄 Şimdi eşitle</button>
+      </div>
+      <p class="muted small" style="margin-bottom:0">Başka bir cihazda aynı kullanıcı adıyla giriş yaptığında kaldığın yerden devam edersin.</p>
+    </div>
+
+    <h2>Şifre değiştir</h2>
+    <form class="panel auth-form" id="pwForm">
+      <label class="field">Mevcut şifre<input type="password" id="pwCur" autocomplete="current-password" required></label>
+      <label class="field">Yeni şifre<input type="password" id="pwNew" autocomplete="new-password" required minlength="6"></label>
+      <div class="form-error" id="pwError"></div>
+      <div><button class="btn" type="submit">Şifreyi değiştir</button></div>
+    </form>
+
+    <h2>Oturum</h2>
+    <div class="panel">
+      <div class="setting">
+        <div><b>Çıkış yap</b><div class="d">İlerlemen hesabında kalır; bu tarayıcıdaki kopya silinir.</div></div>
+        <button class="btn" id="logout">Çıkış yap</button>
+      </div>
+      <div class="setting">
+        <div><b>Hesabı sil</b><div class="d">Hesabın ve tüm ilerlemen kalıcı olarak silinir.</div></div>
+        <button class="btn danger" id="delete">Hesabı sil</button>
+      </div>
+    </div>`;
+
+  updateSyncStatus();
+  $('#syncBtn', c).addEventListener('click', async () => {
+    await syncNow();
+    if (account.user) renderProfile(c);
+    toast('Eşitlendi ✓');
+  });
+
+  $('#pwForm', c).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('#pwError', c);
+    errEl.textContent = '';
+    try {
+      await api('/api/password', { method: 'POST', body: { current: $('#pwCur', c).value, next: $('#pwNew', c).value } });
+      e.target.reset();
+      toast('Şifren değiştirildi ✓');
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  });
+
+  $('#logout', c).addEventListener('click', async () => {
+    await syncNow();
+    try { await api('/api/logout', { method: 'POST' }); } catch (e) { /* yine de çıkış yap */ }
+    account.user = null;
+    account.lastSync = null;
+    resetLocalState();
+    updateAccountUI();
+    toast('Çıkış yapıldı');
+    route();
+  });
+
+  $('#delete', c).addEventListener('click', async () => {
+    const password = prompt('Hesabını silmek için şifreni gir. Bu işlem geri alınamaz!');
+    if (!password) return;
+    try {
+      clearTimeout(syncTimer);
+      await api('/api/me', { method: 'DELETE', body: { password } });
+      account.user = null;
+      account.lastSync = null;
+      resetLocalState();
+      updateAccountUI();
+      toast('Hesabın silindi');
+      route();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+}
+
 /* ================= Başlat ================= */
 applyTheme();
+updateAccountUI();
 route();
+initAccount();
