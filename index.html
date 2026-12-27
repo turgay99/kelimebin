@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kelime 1000 — En Çok Kullanılan 1000 İngilizce Kelime</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
+</head>
+<body>
+  <header class="topbar">
+    <a href="#panel" class="brand"><span class="logo">📚</span> Kelime<b>1000</b></a>
+    <nav class="nav" id="nav">
+      <a href="#panel" data-route="panel">🏠 Panel</a>
+      <a href="#tekrar" data-route="tekrar">🔁 Tekrar</a>
+      <a href="#kartlar" data-route="kartlar">🃏 Kartlar</a>
+      <a href="#quiz" data-route="quiz">✅ Quiz</a>
+      <a href="#yazma" data-route="yazma">⌨️ Yazma</a>
+      <a href="#liste" data-route="liste">📋 Liste</a>
+      <a href="#istatistik" data-route="istatistik">📊 İstatistik</a>
+      <a href="#ayarlar" data-route="ayarlar">⚙️ Ayarlar</a>
+    </nav>
+    <button class="icon-btn theme-toggle" id="themeToggle" title="Tema değiştir">🌙</button>
+  </header>
+
+  <main id="view" class="container"></main>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="words.js"></script>
+  <script src="srs.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
