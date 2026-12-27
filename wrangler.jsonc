@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kelimebin",
+  "main": "src/index.js",
+  "compatibility_date": "2025-10-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "kelime-db",
+      "database_id": "dd8001a1-c0f3-4dcf-a44a-6e5cac097d9c"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}

@@ -1,4 +1,4 @@
-import { HttpError, json, handle, readJson, getDb, requireUser, mergeStates, isValidState } from '../_shared.js';
+import { HttpError, json, handle, readJson, getDb, requireUser, mergeStates, isValidState } from '../shared.js';
 
 async function loadState(DB, userId) {
   const row = await DB.prepare('SELECT data, updated_at FROM user_state WHERE user_id = ?').bind(userId).first();

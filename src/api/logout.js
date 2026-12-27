@@ -1,4 +1,4 @@
-import { json, handle, getDb, sessionTokenHash, clearCookie } from '../_shared.js';
+import { json, handle, getDb, sessionTokenHash, clearCookie } from '../shared.js';
 
 export const onRequestPost = handle(async ({ request, env }) => {
   const DB = await getDb(env);

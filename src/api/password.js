@@ -1,7 +1,7 @@
 import {
   HttpError, json, handle, readJson, getDb, requireUser, verifyPassword, validatePassword,
   randomHex, hashPassword, sessionTokenHash,
-} from '../_shared.js';
+} from '../shared.js';
 
 export const onRequestPost = handle(async ({ request, env }) => {
   const DB = await getDb(env);

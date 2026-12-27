@@ -1,6 +1,6 @@
 import {
   HttpError, json, handle, readJson, getDb, currentUser, requireUser, verifyPassword, publicUser, clearCookie,
-} from '../_shared.js';
+} from '../shared.js';
 
 // Oturumdaki kullanıcıyı döndürür (giriş yapılmamışsa user: null).
 export const onRequestGet = handle(async ({ request, env }) => {

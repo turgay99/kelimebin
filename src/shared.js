@@ -1,4 +1,4 @@
-// Pages Functions için ortak yardımcılar (bu dosya bir rota değildir).
+// API için ortak yardımcılar.
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -42,7 +42,7 @@ export async function readJson(request, maxBytes = 1_000_000) {
 let schemaReady = false;
 
 export async function getDb(env) {
-  if (!env.DB) throw new HttpError(503, 'Veritabanı bağlı değil. Cloudflare Pages ayarlarında "DB" adlı D1 bağlamasını ekleyin.');
+  if (!env.DB) throw new HttpError(503, 'Veritabanı bağlı değil. wrangler.jsonc içindeki "DB" adlı D1 bağlamasını kontrol edin.');
   if (!schemaReady) {
     await env.DB.batch([
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS users (

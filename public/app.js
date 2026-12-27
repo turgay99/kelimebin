@@ -90,7 +90,7 @@ function saveSettings() {
   save();
 }
 
-// İki ilerleme kaydını birleştirir (functions/_shared.js içindeki mergeStates ile aynı).
+// İki ilerleme kaydını birleştirir (src/shared.js içindeki mergeStates ile aynı).
 function mergeStates(a, b) {
   a = a || {};
   b = b || {};
